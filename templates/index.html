@@ -1,0 +1,74 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DiffOwl</title>
+<style>
+:root{--bg:#0d1117;--p:#151b23;--l:#2d3440;--t:#e6edf3;--m:#8d96a0;--a:#f2b84b;--r:#ff6b6b;--w:#e3a33b;--i:#58a6ff;--g:#3fb950}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:14px/1.5 Inter,system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--l);flex-wrap:wrap}h1{font-size:18px;margin:0 auto 0 0}h1 b{color:var(--a)}h3{font-size:14px;margin:0 0 8px}
+button,textarea,input,select{font:inherit;color:var(--t);background:var(--p);border:1px solid var(--l);border-radius:6px;padding:6px 12px}button{cursor:pointer}button:hover{border-color:var(--m)}:focus-visible{outline:2px solid var(--a)}
+.seg{display:flex;gap:2px;flex-wrap:wrap}.seg .on{background:#2a3340;border-color:var(--a)}
+#run{background:var(--a);color:#1a1205;font-weight:700;border-color:var(--a)}#run:disabled{opacity:.6}#run.busy:before{content:"";display:inline-block;width:10px;height:10px;margin-right:8px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:s .7s linear infinite}@keyframes s{to{transform:rotate(1turn)}}
+main{display:grid;grid-template-columns:300px minmax(0,1fr) 270px;gap:16px;padding:16px}@media(max-width:1000px){main{grid-template-columns:1fr}}
+aside,.box{background:var(--p);border:1px solid var(--l);border-radius:10px;padding:12px;align-self:start}
+textarea,input{width:100%;background:var(--bg);margin-bottom:8px}textarea{height:200px;font:12px ui-monospace,Consolas,monospace;white-space:pre}.sample{display:block;width:100%;text-align:left;margin-top:8px}
+.file{border:1px solid var(--l);border-radius:10px;overflow:auto;margin-bottom:16px}.fname,.hunk{padding:8px 12px;background:var(--p)}.hunk{color:var(--m);font-size:12px}
+.row{display:grid;grid-template-columns:44px 44px minmax(0,1fr);font:12px/1.7 ui-monospace,Consolas,monospace}.row span{padding:0 8px;white-space:pre-wrap;overflow-wrap:anywhere}.row .n{color:var(--m);text-align:right}
+.split{grid-template-columns:40px minmax(0,1fr) 40px minmax(0,1fr)}.add{background:#3fb95022}.del{background:#ff6b6b22}
+details{margin:6px 8px 8px 52px;border:1px solid var(--l);border-left:3px solid var(--c);border-radius:8px;background:var(--p);padding:8px 12px}summary{cursor:pointer}pre{background:var(--bg);padding:8px;border-radius:6px;white-space:pre-wrap}
+.tag{font-size:11px;font-weight:700;color:var(--c);border:1px solid var(--c);border-radius:20px;padding:0 7px;margin-right:6px}.CRITICAL{--c:var(--r)}.WARN{--c:var(--w)}.INFO{--c:var(--i)}.src{--c:var(--m)}
+#donut{width:120px;height:120px;border-radius:50%;margin:8px auto;display:grid;place-items:center;background:var(--l)}#donut span{width:86px;height:86px;border-radius:50%;background:var(--p);display:grid;place-items:center;font-size:28px}
+dialog{background:var(--p);color:var(--t);border:1px solid var(--l);border-radius:12px;max-width:560px;width:92%}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--l);padding:6px;text-align:right}
+#msg{color:var(--w)}.muted{color:var(--m)}
+</style></head><body>
+<header><h1>🦉 Diff<b>Owl</b></h1>
+<div class="seg" id="backend"><button class="on" data-v="mock">Mock / Offline</button><button data-v="ollama">Ollama</button><button data-v="api">API</button></div>
+<button id="bench">Viva benchmark</button><button id="run">Run review</button></header>
+<main>
+<aside><div class="seg" id="tabs"><button class="on" data-v="samples">Samples</button><button data-v="diff">Paste diff</button><button data-v="pair">Old / new</button><button data-v="folder">Git folder</button></div>
+<div data-p="samples" id="samples"></div>
+<div data-p="diff" hidden><p>Unified diff</p><textarea id="diff" spellcheck="false"></textarea></div>
+<div data-p="pair" hidden><p>File name</p><input id="name" value="file.py">
+<p>Old code or file</p><input type="file" data-to="old"><textarea id="old" spellcheck="false"></textarea>
+<p>New code or file</p><input type="file" data-to="new"><textarea id="new" spellcheck="false"></textarea></div>
+<div data-p="folder" hidden><p>Local repository path (reviews uncommitted changes to tracked files)</p><input id="folder" placeholder="/home/me/project"></div></aside>
+<section><p id="msg" role="status"></p><div class="seg" id="view"><button class="on" data-v="unified">Unified</button><button data-v="split">Side by side</button></div><p></p><div id="out" class="box muted">Pick a sample to run your first review.</div></section>
+<aside><h3>PR summary</h3><p id="sum" class="muted">No review yet.</p><div id="donut"><span id="total">0</span></div><div id="sev"></div><h3>Token savings</h3><p id="tok" class="muted">Needs full files.</p></aside>
+</main>
+<dialog id="dlg"><div id="res"></div><form method="dialog"><button>Close</button></form></dialog>
+<script>
+const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+let backend='mock',tab='samples',view='unified',data=null,current=null,samples=[];
+function seg(id,fn){$(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;[...$(id).children].forEach(x=>x.classList.toggle('on',x===b));fn(b.dataset.v)}}
+seg('backend',v=>backend=v);
+function show(v){tab=v;document.querySelectorAll('[data-p]').forEach(p=>p.hidden=p.dataset.p!==v)}
+seg('tabs',show);seg('view',v=>{view=v;draw()});
+document.querySelectorAll('[type=file]').forEach(i=>i.onchange=async()=>{const f=i.files[0];if(f){$(i.dataset.to).value=await f.text();$('name').value=f.name}});
+async function api(url,opt){const r=await fetch(url,opt),j=await r.json();if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:'Request failed');return j}
+async function run(){
+ let body={backend,mode:tab,diff:$('diff').value,old:$('old').value,new:$('new').value,path:tab==='folder'?$('folder').value:$('name').value};
+ if(tab==='samples'){if(!current){$('msg').textContent='Choose a sample first.';return}body={backend,mode:'pair',old:current.old,new:current.new,path:current.path}}
+ $('run').disabled=true;$('run').classList.add('busy');$('msg').textContent='';
+ try{data=await api('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});$('msg').textContent=data.notice;draw();summary()}
+ catch(e){data=null;$('msg').textContent=e.message;$('out').textContent='Review did not run.';$('sum').textContent='No review yet.';$('total').textContent='0';$('sev').innerHTML='';$('donut').style.background='';$('tok').textContent='Needs full files.'}
+ $('run').disabled=false;$('run').classList.remove('busy')}
+$('run').onclick=run;
+const cls=t=>t==='+'?'add':t==='-'?'del':'';
+const num=n=>`<span class="n">${n??''}</span>`;
+function card(f){return `<details open class="${f.severity}"><summary><span class="tag">${f.severity}</span><span class="tag src">${f.source}</span>${esc(f.category)}, line ${f.line}</summary><p>${esc(f.message)}</p>${f.fix?`<pre>${esc(f.fix)}</pre><button data-fix="${data.findings.indexOf(f)}">Copy suggested fix</button>`:''}</details>`}
+function split(lines){const rows=[];let d=[],a=[];const flush=()=>{for(let i=0;i<Math.max(d.length,a.length);i++)rows.push([d[i],a[i]]);d=[];a=[]};
+ for(const l of lines){if(l.t==='-')d.push(l);else if(l.t==='+')a.push(l);else{flush();rows.push([l,l])}}flush();return rows}
+function draw(){if(!data)return;$('out').className='';
+ $('out').innerHTML=data.files.map(f=>`<div class="file"><div class="fname">${esc(f.path)}</div>${f.hunks.map(h=>{
+  const notes=n=>data.findings.filter(x=>x.file===f.path&&x.line===n).map(card).join('');
+  const body=view==='unified'?h.lines.map(l=>`<div class="row ${cls(l.t)}">${num(l.old)}${num(l.new)}<span>${esc(l.t+l.text)}</span></div>${l.new?notes(l.new):''}`):
+   split(h.lines).map(([o,n])=>`<div class="row split">${num(o?.old)}<span class="${o?cls(o.t):''}">${esc(o?.text??'')}</span>${num(n?.new)}<span class="${n?cls(n.t):''}">${esc(n?.text??'')}</span></div>${n?.new?notes(n.new):''}`);
+  return `<div class="hunk">${esc(h.header||'Changed lines')}</div>${body.join('')}`}).join('')}</div>`).join('')}
+$('out').onclick=async e=>{const i=e.target.dataset.fix;if(i===undefined)return;try{await navigator.clipboard.writeText(data.findings[i].fix);e.target.textContent='Copied'}catch{e.target.textContent='Copy failed, select the text'}};
+function summary(){const n=s=>data.findings.filter(f=>f.severity===s).length,c=n('CRITICAL'),w=n('WARN'),t=data.findings.length;
+ $('sum').textContent=`${data.files.length} file(s), ${t} finding(s) via ${data.backend}. ${c?'Fix critical issues before merging.':t?'Review the comments before merging.':'No issues detected by these checks.'} Validator dropped ${data.dropped}${data.backend==='mock'?' (includes 1 injected test)':''}; ${data.duplicates} duplicate(s) merged.`;
+ $('total').textContent=t;const a=c/t*100,b=a+w/t*100;$('donut').style.background=t?`conic-gradient(var(--r) 0 ${a}%,var(--w) 0 ${b}%,var(--i) 0)`:'';
+ $('sev').innerHTML=['CRITICAL','WARN','INFO'].map(s=>`<p class="${s}"><span class="tag">${s}</span>${n(s)}</p>`).join('');
+ const k=data.tokens;$('tok').textContent=k?`${k.percent}% saved (estimate): about ${k.diff} diff tokens vs ${k.full} for full files.`:'Needs full files.'}
+$('bench').onclick=async()=>{$('dlg').showModal();$('res').textContent='Running benchmark…';
+ try{const r=await api('/api/eval');$('res').innerHTML=`<h3>Benchmark on the 4 samples (mock backend)</h3><table><tr><th>Pipeline</th><th>Precision</th><th>Recall</th><th>TP</th><th>FP</th><th>FN</th></tr>${[['static','Static only'],['hybrid','Hybrid + validator']].map(([k,l])=>`<tr><td>${l}</td><td>${r[k].precision}%</td><td>${r[k].recall}%</td><td>${r[k].tp}</td><td>${r[k].fp}</td><td>${r[k].fn}</td></tr>`).join('')}</table><p>Hallucinated lines dropped: ${r.dropped} (all injected on purpose).<br>Estimated token savings: ${r.savings}%.</p><p class="muted">The mock rules were written alongside these samples, so this shows the pipeline works, not how good an LLM is on unseen code.</p>`}catch(e){$('res').textContent=e.message}};
+api('/api/samples').then(s=>{samples=s;$('samples').innerHTML=s.map((x,i)=>`<button class="sample" data-i="${i}">${esc(x.title)}</button>`).join('')});
+$('samples').onclick=e=>{const i=e.target.dataset.i;if(i===undefined||$('run').disabled)return;current=samples[i];run()};
+</script></body></html>
